@@ -16,7 +16,19 @@
 
 package com.mypackage.pipeline;
 
-//TODO: Add imports
+import com.google.gson.Gson;
+import org.apache.beam.runners.dataflow.options.DataflowPipelineOptions;
+import org.apache.beam.sdk.Pipeline;
+import org.apache.beam.sdk.PipelineResult;
+import org.apache.beam.sdk.io.TextIO;
+import org.apache.beam.sdk.io.gcp.bigquery.BigQueryIO;
+import org.apache.beam.sdk.options.PipelineOptionsFactory;
+import org.apache.beam.sdk.schemas.JavaFieldSchema;
+import org.apache.beam.sdk.schemas.annotations.DefaultSchema;
+import org.apache.beam.sdk.transforms.DoFn;
+import org.apache.beam.sdk.transforms.ParDo;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 
 public class MyPipeline {
@@ -45,13 +57,53 @@ public class MyPipeline {
     public static void main(String[] args) {
         Options options = PipelineOptionsFactory.fromArgs(args).as(Options.class);
 
-        run(options);
+        run(options,"qwiklabs-gcp-04-1fd078b956a8");
     }
 
-    //TODO: Add CommonLog Class
+    /**
+     * A class used for parsing JSON web server events
+     * Annotated with @DefaultSchema to the allow the use of Beam Schemas and <Row> object
+     */
+    @DefaultSchema(JavaFieldSchema.class)
+    public static class CommonLog {
+        String user_id;
+        String ip;
+        Double lat;
+        Double lng;
+        String timestamp;
+        String http_request;
+        String user_agent;
+        Long http_response;
+        Long num_bytes;
+    }
 
-    //TODO: Add JsonToCommonLog DoFn
+//   A DoFn acccepting Json and outputing CommonLog with Beam Schema
 
+
+//  another way of implementing ParDo function 
+
+/*
+*  pCollection.apply(ParDo.of(new DoFn<T1, T2>() {
+* @ProcessElement
+*  public void processElement(@Element T1 i, OutputReceiver<T2> r) {
+*    // Do something
+*    r.output(0);
+*  }
+*}));
+*/
+
+// [Initial Input PCollection].apply(ParDo.of(new MyDoFn());
+
+
+    static class JsonToCommonLog extends DoFn<String, CommonLog> {
+
+        @ProcessElement
+        public void processElement(@Element String json, OutputReceiver<CommonLog> r) throws Exception {
+            Gson gson = new Gson();
+            CommonLog commonLog = gson.fromJson(json, CommonLog.class);
+            r.output(commonLog);
+        }
+    }
 
     /**
      * Runs the pipeline to completion with the specified options. This method does
@@ -62,14 +114,18 @@ public class MyPipeline {
      * @param options The execution options.
      * @return The pipeline result.
      */
-    public static PipelineResult run(Options options) {
+    public static PipelineResult run(Options options,String PROJECT) {
 
         // Create the pipeline
-        Pipeline pipeline = Pipeline.create(options);
         options.setJobName("my-pipeline-" + System.currentTimeMillis());
+        options.setTempLocation("gs://"+PROJECT+"/temp");
+        Pipeline pipeline = Pipeline.create(options);
+        
 
-        //TODO: Add static input and output strings
 
+        // Static input and output
+        String input = "gs://"+PROJECT+"/events.json";
+        String output = PROJECT+":logs.logs";
 
         /*
          * Steps:
@@ -78,8 +134,12 @@ public class MyPipeline {
          * 3) Write something
          */
 
-        //TODO: Add pipeline.apply() and other steps
-
+        pipeline.apply("ReadFromGCS", TextIO.read().from(input))
+                .apply("ParseJson", ParDo.of(new JsonToCommonLog()))
+                .apply("WriteToBQ",
+                        BigQueryIO.<CommonLog>write().to(output).useBeamSchema()
+                                .withWriteDisposition(BigQueryIO.Write.WriteDisposition.WRITE_TRUNCATE)
+                                .withCreateDisposition(BigQueryIO.Write.CreateDisposition.CREATE_IF_NEEDED));
         LOG.info("Building pipeline...");
 
         return pipeline.run();
